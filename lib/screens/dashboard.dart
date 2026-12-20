@@ -8,8 +8,9 @@ import 'appliance_screen.dart';
 import 'battery.dart';
 import 'bills.dart';
 import 'outages.dart';
-import 'reminders.dart';
+import 'reminders_screen.dart';
 import 'login.dart';
+import 'inverter_monitoring_screen.dart';
 
 const Color primaryGreen = Color(0xFF238B50);
 const Color darkGreen = Color(0xFF14532D);
@@ -20,6 +21,7 @@ class DashboardScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Keep inverter monitoring alongside the existing dashboard tools.
     final items =
         <({IconData icon, String title, String subtitle, Widget screen})>[
       (
@@ -27,6 +29,12 @@ class DashboardScreen extends ConsumerWidget {
         title: 'Battery Status',
         subtitle: 'Battery and estimated runtime',
         screen: const BatteryScreen(),
+      ),
+      (
+        icon: Icons.solar_power,
+        title: 'Inverter Monitoring',
+        subtitle: 'Live inverter data and history',
+        screen: const InverterMonitoringScreen(),
       ),
       (
         icon: Icons.electrical_services,

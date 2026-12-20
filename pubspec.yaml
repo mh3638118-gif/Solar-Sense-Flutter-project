@@ -1,8 +1,6 @@
-
 name: solar_sense
 description: Solar Sense Flutter Project
 publish_to: 'none'
-
 version: 1.0.0+1
 
 environment:
@@ -11,26 +9,27 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
   cupertino_icons: ^1.0.8
   flutter_riverpod: ^3.3.2
   drift: 2.31.0
   drift_flutter: ^0.2.8
   pocketbase: ^0.26.0
   shared_preferences: ^2.5.5
+  mqtt_client: ^10.5.1
+  fl_chart: ^0.71.0
+  flutter_local_notifications: ^23.2.0
+  flutter_timezone: ^5.1.1
+  timezone: ^0.11.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_launcher_icons: ^0.14.4
-
   flutter_lints: ^6.0.0
   drift_dev: 2.31.0
   build_runner: ^2.4.13
 
 flutter:
   uses-material-design: true
-
   assets:
     - assets/solar_login_background.jpg
 

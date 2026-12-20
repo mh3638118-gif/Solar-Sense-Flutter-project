@@ -1,10 +1,8 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../providers/battery_provider.dart';
 import '../providers/appliance_provider.dart';
-import '../services/calculation_service.dart';
+import '../providers/inverter_provider.dart';
 
 const Color batteryGreen = Color(0xFF238B50);
 const Color batteryDarkGreen = Color(0xFF14532D);
@@ -15,8 +13,11 @@ class BatteryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final battery = ref.watch(batteryProvider);
     final applianceState = ref.watch(applianceProvider);
+    final snapshotAsync = ref.watch(inverterSnapshotProvider);
+    final snapshot = snapshotAsync.asData?.value ??
+        ref.watch(inverterMqttServiceProvider).snapshot;
+    final telemetry = snapshot.telemetry;
 
     return Scaffold(
       backgroundColor: batteryBackground,
@@ -36,21 +37,29 @@ class BatteryScreen extends ConsumerWidget {
         loading: () => const Center(
           child: CircularProgressIndicator(color: batteryGreen),
         ),
-        error: (e, s) => Center(child: Text('Error: $e')),
+        error: (error, stack) => Center(child: Text('Error: $error')),
         data: (appliances) {
           final load = appliances
-              .where((a) => a.isOn)
-              .fold<double>(0, (sum, a) => sum + a.watts);
+              .where((appliance) => appliance.isOn)
+              .fold<double>(0, (sum, appliance) => sum + appliance.watts);
 
-          final runtime =
-              CalculationService.calculateRuntime(battery, load);
+          final charge = telemetry?.batteryCapacity;
+          final percentage = charge == null
+              ? null
+              : (charge / 100).clamp(0.0, 1.0).toDouble();
+          final lowBattery = charge != null && charge <= 20;
+          final charging = (telemetry?.batteryChargeCurrent ?? 0) > 0.1;
+          final discharging =
+              (telemetry?.batteryDischargeCurrent ?? 0) > 0.1;
+          final flowLabel = charging
+              ? 'Battery charging'
+              : discharging
+                  ? 'Battery discharging'
+                  : telemetry == null
+                      ? 'Waiting for inverter data'
+                      : 'No significant battery current';
 
-          final percentage =
-              (battery.chargePercentage / 100).clamp(0.0, 1.0).toDouble();
-
-          final percentageColor = percentage <= 0.20
-              ? Colors.orange
-              : batteryGreen;
+          final statusColor = lowBattery ? Colors.orange : batteryGreen;
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -71,122 +80,19 @@ class BatteryScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Monitor your battery level and power consumption.',
+                      'Live readings received directly from your inverter.',
                       style: TextStyle(color: Colors.black54),
                     ),
                     const SizedBox(height: 25),
-
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(30),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(22),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.04),
-                            blurRadius: 15,
-                            offset: const Offset(0, 5),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        children: [
-                          const Text(
-                            'CURRENT BATTERY CHARGE',
-                            style: TextStyle(
-                              fontSize: 13,
-                              letterSpacing: 1.2,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black54,
-                            ),
-                          ),
-                          const SizedBox(height: 25),
-
-                          SizedBox(
-                            width: 190,
-                            height: 190,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 180,
-                                  height: 180,
-                                  child: CircularProgressIndicator(
-                                    value: percentage,
-                                    strokeWidth: 14,
-                                    backgroundColor:
-                                        const Color(0xFFE8F0E8),
-                                    valueColor:
-                                        AlwaysStoppedAnimation<Color>(
-                                      percentageColor,
-                                    ),
-                                    strokeCap: StrokeCap.round,
-                                  ),
-                                ),
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.battery_charging_full,
-                                      size: 35,
-                                      color: percentageColor,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      '${battery.chargePercentage}%',
-                                      style: const TextStyle(
-                                        fontSize: 37,
-                                        fontWeight: FontWeight.bold,
-                                        color: batteryDarkGreen,
-                                      ),
-                                    ),
-                                    const Text(
-                                      'Battery Level',
-                                      style: TextStyle(
-                                        color: Colors.black54,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 22),
-
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: percentage <= 0.20
-                                  ? Colors.orange.withOpacity(0.12)
-                                  : const Color(0xFFE8F5E9),
-                              borderRadius: BorderRadius.circular(30),
-                            ),
-                            child: Text(
-                              percentage <= 0.20
-                                  ? 'Low Battery'
-                                  : 'Battery Charge Available',
-                              style: TextStyle(
-                                color: percentage <= 0.20
-                                    ? Colors.orange.shade800
-                                    : batteryDarkGreen,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                    _chargeCard(
+                      charge: charge,
+                      percentage: percentage,
+                      lowBattery: lowBattery,
+                      statusColor: statusColor,
                     ),
-
                     const SizedBox(height: 25),
-
                     const Text(
-                      'Battery Information',
+                      'Live Battery Information',
                       style: TextStyle(
                         fontSize: 21,
                         fontWeight: FontWeight.bold,
@@ -194,31 +100,30 @@ class BatteryScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 15),
-
                     if (isWide)
                       Row(
                         children: [
                           Expanded(
                             child: _infoCard(
                               Icons.bolt,
-                              'Voltage',
-                              '${battery.voltage} V',
+                              'Battery voltage',
+                              _reading(telemetry?.batteryVoltage, 'V'),
                             ),
                           ),
-                          const SizedBox(width: 15),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: _infoCard(
-                              Icons.battery_full,
-                              'Capacity',
-                              '${battery.capacityAh} Ah',
+                              Icons.south,
+                              'Charging current',
+                              _reading(telemetry?.batteryChargeCurrent, 'A'),
                             ),
                           ),
-                          const SizedBox(width: 15),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: _infoCard(
-                              Icons.electrical_services,
-                              'Active Load',
-                              '${load.toStringAsFixed(1)} W',
+                              Icons.north,
+                              'Discharge current',
+                              _reading(telemetry?.batteryDischargeCurrent, 'A'),
                             ),
                           ),
                         ],
@@ -228,81 +133,93 @@ class BatteryScreen extends ConsumerWidget {
                         children: [
                           _infoCard(
                             Icons.bolt,
-                            'Voltage',
-                            '${battery.voltage} V',
+                            'Battery voltage',
+                            _reading(telemetry?.batteryVoltage, 'V'),
                           ),
                           const SizedBox(height: 12),
                           _infoCard(
-                            Icons.battery_full,
-                            'Capacity',
-                            '${battery.capacityAh} Ah',
+                            Icons.south,
+                            'Charging current',
+                            _reading(telemetry?.batteryChargeCurrent, 'A'),
                           ),
                           const SizedBox(height: 12),
                           _infoCard(
-                            Icons.electrical_services,
-                            'Active Load',
-                            '${load.toStringAsFixed(1)} W',
+                            Icons.north,
+                            'Discharge current',
+                            _reading(telemetry?.batteryDischargeCurrent, 'A'),
                           ),
                         ],
                       ),
-
-                    const SizedBox(height: 25),
-
+                    const SizedBox(height: 12),
+                    if (isWide)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _infoCard(
+                              Icons.solar_power,
+                              'Solar controller voltage',
+                              _reading(telemetry?.batteryVoltageScc, 'V'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _infoCard(
+                              Icons.electrical_services,
+                              'Active appliance load',
+                              '${load.toStringAsFixed(1)} W',
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      _infoCard(
+                        Icons.solar_power,
+                        'Solar controller voltage',
+                        _reading(telemetry?.batteryVoltageScc, 'V'),
+                      ),
+                      const SizedBox(height: 12),
+                      _infoCard(
+                        Icons.electrical_services,
+                        'Active appliance load',
+                        '${load.toStringAsFixed(1)} W',
+                      ),
+                    ],
+                    const SizedBox(height: 22),
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
-                          colors: [
-                            batteryGreen,
-                            batteryDarkGreen,
-                          ],
+                          colors: [batteryGreen, batteryDarkGreen],
                         ),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(15),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                            child: const Icon(
-                              Icons.schedule,
-                              color: Colors.white,
-                              size: 35,
-                            ),
+                          const Icon(
+                            Icons.battery_charging_full,
+                            color: Colors.white,
+                            size: 34,
                           ),
-                          const SizedBox(width: 18),
+                          const SizedBox(width: 16),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'Estimated Battery Runtime',
+                                  'Battery activity',
                                   style: TextStyle(
                                     color: Colors.white70,
                                     fontSize: 14,
                                   ),
                                 ),
-                                const SizedBox(height: 7),
+                                const SizedBox(height: 6),
                                 Text(
-                                  load > 0
-                                      ? '${runtime.toStringAsFixed(2)} Hours'
-                                      : 'No active appliances',
+                                  flowLabel,
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 23,
+                                    fontSize: 19,
                                     fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                const Text(
-                                  'Based on current active load',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
                                   ),
                                 ),
                               ],
@@ -311,8 +228,16 @@ class BatteryScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
-
-                    const SizedBox(height: 20),
+                    if (telemetry == null) ...[
+                      const SizedBox(height: 16),
+                      const Text(
+                        'No inverter battery readings have arrived yet. '
+                        'Check that the inverter is online and publishing '
+                        'the inverter/state MQTT topic.',
+                        style: TextStyle(color: Colors.black54),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
                   ],
                 ),
               );
@@ -323,37 +248,131 @@ class BatteryScreen extends ConsumerWidget {
     );
   }
 
+  Widget _chargeCard({
+    required double? charge,
+    required double? percentage,
+    required bool lowBattery,
+    required Color statusColor,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(30),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 15,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'CURRENT BATTERY CHARGE',
+            style: TextStyle(
+              fontSize: 13,
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.bold,
+              color: Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 25),
+          SizedBox(
+            width: 190,
+            height: 190,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 180,
+                  height: 180,
+                  child: CircularProgressIndicator(
+                    value: percentage,
+                    strokeWidth: 14,
+                    backgroundColor: const Color(0xFFE8F0E8),
+                    valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                    strokeCap: StrokeCap.round,
+                  ),
+                ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.battery_charging_full,
+                      size: 35,
+                      color: statusColor,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      charge == null ? '—' : '${charge.toStringAsFixed(0)}%',
+                      style: const TextStyle(
+                        fontSize: 37,
+                        fontWeight: FontWeight.bold,
+                        color: batteryDarkGreen,
+                      ),
+                    ),
+                    const Text(
+                      'Battery Level',
+                      style: TextStyle(color: Colors.black54, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            decoration: BoxDecoration(
+              color: charge == null
+                  ? const Color(0xFFF1F3F1)
+                  : lowBattery
+                      ? Colors.orange.withOpacity(0.12)
+                      : const Color(0xFFE8F5E9),
+              borderRadius: BorderRadius.circular(30),
+            ),
+            child: Text(
+              charge == null
+                  ? 'Waiting for inverter data'
+                  : lowBattery
+                      ? 'Low Battery'
+                      : 'Battery Charge Available',
+              style: TextStyle(
+                color: charge == null
+                    ? Colors.black54
+                    : lowBattery
+                        ? Colors.orange.shade800
+                        : batteryDarkGreen,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _infoCard(IconData icon, String title, String value) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(17),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2EAE0)),
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8F5E9),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: batteryGreen, size: 25),
-          ),
-          const SizedBox(width: 14),
+          Icon(icon, color: batteryGreen),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.black54,
-                    fontSize: 13,
-                  ),
-                ),
+                Text(title, style: const TextStyle(color: Colors.black54)),
                 const SizedBox(height: 5),
                 Text(
                   value,
@@ -370,4 +389,7 @@ class BatteryScreen extends ConsumerWidget {
       ),
     );
   }
+
+  String _reading(double? value, String unit) =>
+      value == null ? '—' : '${value.toStringAsFixed(1)} $unit';
 }
