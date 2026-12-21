@@ -18,6 +18,11 @@ class ReminderNotifier extends AsyncNotifier<List<Reminder>> {
     state = AsyncData(await service.getReminders());
   }
 
+  Future<void> updateReminder(Reminder r) async {
+    await service.updateReminder(r);
+    state = AsyncData(await service.getReminders());
+  }
+
   Future<void> removeReminder(String id) async {
     await service.deleteReminder(id);
     state = AsyncData(await service.getReminders());
