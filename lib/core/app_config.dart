@@ -28,7 +28,7 @@ class AppConfig {
 
   // Enter your actual Mosquitto credentials below.
   static const String mqttUsername = 'esp32admin';
-  static const String mqttPassword = 'anythingB2#';
+  static const String mqttPassword = '';
 
   static const bool mqttAllowAnonymous = false;
   static const bool mqttUseTls = false;
