@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/appliance_provider.dart';
+import '../providers/battery_soc_provider.dart';
 import '../providers/inverter_provider.dart';
 
 const Color batteryGreen = Color(0xFF238B50);
@@ -14,6 +15,7 @@ class BatteryScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final applianceState = ref.watch(applianceProvider);
+    final socAsync = ref.watch(batterySocProvider);
     final snapshotAsync = ref.watch(inverterSnapshotProvider);
     final snapshot = snapshotAsync.asData?.value ??
         ref.watch(inverterMqttServiceProvider).snapshot;
@@ -43,7 +45,7 @@ class BatteryScreen extends ConsumerWidget {
               .where((appliance) => appliance.isOn)
               .fold<double>(0, (sum, appliance) => sum + appliance.watts);
 
-          final charge = telemetry?.batteryCapacity;
+          final charge = socAsync.asData?.value;
           final percentage = charge == null
               ? null
               : (charge / 100).clamp(0.0, 1.0).toDouble();

@@ -14,7 +14,7 @@ class LocalNotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
-  bool _initialized = false;
+  Future<void>? _initialization;
 
   static const AndroidNotificationDetails _androidDetails =
       AndroidNotificationDetails(
@@ -29,9 +29,18 @@ class LocalNotificationService {
     enableVibration: true,
   );
 
-  Future<void> initialize() async {
-    if (_initialized) return;
+  /// Concurrent callers (the reminders screen and a save in progress) share one
+  /// initialisation instead of initialising the plugin twice.
+  Future<void> initialize() {
+    final pending = _initialization ??= _initializeOnce();
+    // Allow a retry later if initialisation failed.
+    return pending.catchError((Object error) {
+      _initialization = null;
+      throw error;
+    });
+  }
 
+  Future<void> _initializeOnce() async {
     tz_data.initializeTimeZones();
     final timezoneInfo = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(timezoneInfo.identifier));
@@ -44,7 +53,6 @@ class LocalNotificationService {
       settings: settings,
       onDidReceiveNotificationResponse: _onNotificationTapped,
     );
-    _initialized = true;
   }
 
   void _onNotificationTapped(NotificationResponse response) {

@@ -27,6 +27,7 @@ class InverterEnergyDiagram extends StatefulWidget {
     required this.modeLabel,
     required this.hasWarning,
     required this.isLive,
+    required this.batterySoc,
   });
 
   final InverterTelemetry? telemetry;
@@ -38,6 +39,9 @@ class InverterEnergyDiagram extends StatefulWidget {
 
   /// False when values are last-known rather than current.
   final bool isLive;
+
+  /// Calculated SOC from batterySocProvider, or null while it is loading.
+  final double? batterySoc;
 
   @override
   State<InverterEnergyDiagram> createState() => _InverterEnergyDiagramState();
@@ -154,7 +158,11 @@ class _InverterEnergyDiagramState extends State<InverterEnergyDiagram>
                 ),
                 Positioned.fromRect(
                   rect: geometry.battery,
-                  child: _BatteryNode(telemetry: t, flow: a.battery),
+                  child: _BatteryNode(
+                    telemetry: t,
+                    flow: a.battery,
+                    soc: widget.batterySoc,
+                  ),
                 ),
                 Positioned.fromRect(
                   rect: geometry.inverter,
@@ -704,10 +712,15 @@ class _HouseNode extends StatelessWidget {
 }
 
 class _BatteryNode extends StatelessWidget {
-  const _BatteryNode({required this.telemetry, required this.flow});
+  const _BatteryNode({
+    required this.telemetry,
+    required this.flow,
+    required this.soc,
+  });
 
   final InverterTelemetry? telemetry;
   final EnergyFlow flow;
+  final double? soc;
 
   @override
   Widget build(BuildContext context) {
@@ -734,7 +747,7 @@ class _BatteryNode extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _BatteryGauge(percent: t?.batteryCapacity),
+              _BatteryGauge(percent: soc),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(

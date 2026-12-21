@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/inverter_flow.dart';
 import '../models/inverter_telemetry.dart';
+import '../providers/battery_soc_provider.dart';
 import '../providers/inverter_provider.dart';
 import '../widgets/inverter_energy_diagram.dart';
 import 'inverter_history.dart';
@@ -68,6 +69,7 @@ class _InverterMonitoringScreenState
     final snapshot = snapshotAsync.asData?.value ?? service.snapshot;
     final connection = connectionAsync.asData?.value ?? service.connectionState;
     final telemetry = snapshot.telemetry;
+    final batterySoc = ref.watch(batterySocProvider).asData?.value;
 
     final lastAt = snapshot.lastTelemetryAt;
     final age = lastAt == null ? null : DateTime.now().difference(lastAt);
@@ -150,6 +152,7 @@ class _InverterMonitoringScreenState
                 modeLabel: modeLabel,
                 hasWarning: hasWarning,
                 isLive: live,
+                batterySoc: batterySoc,
               ),
             ),
             const SizedBox(height: 14),

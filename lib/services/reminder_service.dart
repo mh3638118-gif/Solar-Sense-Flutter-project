@@ -38,6 +38,19 @@ class ReminderService {
         ),
       );
 
+  /// Updates a reminder in place, keeping its id so sync and the scheduled
+  /// notification (derived from the id) stay attached to the same record.
+  Future<void> updateReminder(Reminder r) async => database
+      .into(database.reminderEntries)
+      .insertOnConflictUpdate(
+        ReminderEntriesCompanion.insert(
+          id: r.id,
+          title: r.title,
+          description: r.description,
+          date: r.date,
+        ),
+      );
+
   Future<void> deleteReminder(String id) async {
     await (database.delete(
       database.reminderEntries,

@@ -19,6 +19,10 @@ class RemindersScreen extends ConsumerStatefulWidget {
 class _RemindersScreenState extends ConsumerState<RemindersScreen> {
   bool _syncingNotifications = false;
 
+  // Guards against double taps opening two editors or two confirm dialogs.
+  bool _editorOpen = false;
+  bool _deleteDialogOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -47,54 +51,115 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
     }
   }
 
-  Future<void> _addReminder() async {
-    final reminder = await showDialog<Reminder>(
-      context: context,
-      builder: (_) => const _AddReminderDialog(),
-    );
-    if (reminder == null || !mounted) return;
+  /// Opens the full-screen editor. A page route (rather than a dialog that
+  /// itself opens date/time pickers) keeps a single modal layer on screen and
+  /// lets the editor own and dispose its controllers with its own lifecycle.
+  Future<void> _openEditor({Reminder? existing}) async {
+    if (_editorOpen) return;
+    _editorOpen = true;
+
+    // Captured before any await so no BuildContext is used across a gap.
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    Reminder? result;
+    try {
+      result = await navigator.push<Reminder>(
+        MaterialPageRoute<Reminder>(
+          fullscreenDialog: true,
+          builder: (_) => _ReminderEditorPage(existing: existing),
+        ),
+      );
+    } finally {
+      _editorOpen = false;
+    }
+    if (result == null || !mounted) return;
+
+    final saved = result;
+    final notifications = LocalNotificationService.instance;
+    final notifier = ref.read(reminderProvider.notifier);
 
     try {
-      await ref.read(reminderProvider.notifier).addReminder(reminder);
-      await LocalNotificationService.instance.scheduleReminder(reminder);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Reminder saved and notification scheduled.')),
-      );
+      if (existing == null) {
+        await notifier.addReminder(saved);
+      } else {
+        await notifier.updateReminder(saved);
+      }
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Reminder saved, but notification setup failed: $error')),
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not save reminder: $error')),
+      );
+      return;
+    }
+
+    try {
+      if (saved.date.isAfter(DateTime.now())) {
+        // Scheduling with the same id replaces any earlier notification, so
+        // editing never leaves a duplicate behind.
+        await notifications.scheduleReminder(saved);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              existing == null
+                  ? 'Reminder saved and notification scheduled.'
+                  : 'Reminder updated and notification rescheduled.',
+            ),
+          ),
+        );
+      } else {
+        await notifications.cancelReminder(saved.id);
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Reminder updated.')),
+        );
+      }
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Reminder saved, but notification setup failed: $error'),
+        ),
       );
     }
   }
 
   Future<void> _deleteReminder(Reminder reminder) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete reminder?'),
-        content: Text('Delete "${reminder.title}" and cancel its notification?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
+    if (_deleteDialogOpen) return;
+    _deleteDialogOpen = true;
+
+    final messenger = ScaffoldMessenger.of(context);
+
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Delete reminder?'),
+          content: Text('Delete "${reminder.title}" and cancel its notification?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _deleteDialogOpen = false;
+    }
+    if (confirmed != true || !mounted) return;
 
     try {
       await LocalNotificationService.instance.cancelReminder(reminder.id);
+    } catch (_) {
+      // A missing notification must not block deleting the reminder itself.
+    }
+    try {
       await ref.read(reminderProvider.notifier).removeReminder(reminder.id);
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(content: Text('Could not delete reminder: $error')),
       );
     }
@@ -166,6 +231,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
               final isPast = !reminder.date.isAfter(DateTime.now());
 
               return Card(
+                key: ValueKey<String>(reminder.id),
                 color: Colors.white,
                 elevation: 0,
                 margin: const EdgeInsets.only(bottom: 12),
@@ -174,9 +240,12 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                   side: const BorderSide(color: Color(0xFFE2EAE0)),
                 ),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
+                  onTap: () => _openEditor(existing: reminder),
+                  contentPadding: const EdgeInsets.only(
+                    left: 16,
+                    right: 4,
+                    top: 10,
+                    bottom: 10,
                   ),
                   leading: CircleAvatar(
                     backgroundColor: const Color(0xFFE7F3EA),
@@ -213,10 +282,23 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                       ],
                     ),
                   ),
-                  trailing: IconButton(
-                    tooltip: 'Delete reminder',
-                    onPressed: () => _deleteReminder(reminder),
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Edit reminder',
+                        onPressed: () => _openEditor(existing: reminder),
+                        icon: const Icon(Icons.edit_outlined, color: _green),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete reminder',
+                        onPressed: () => _deleteReminder(reminder),
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: Colors.redAccent,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -225,9 +307,12 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
         },
       ),
       floatingActionButton: FloatingActionButton.extended(
+        // Explicit tag so this button can never be paired with another
+        // screen's default-tagged FAB in a Hero transition.
+        heroTag: 'reminders-add-fab',
         backgroundColor: _green,
         foregroundColor: Colors.white,
-        onPressed: _addReminder,
+        onPressed: () => _openEditor(),
         icon: const Icon(Icons.add_alarm),
         label: const Text('Add reminder'),
       ),
@@ -246,19 +331,35 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
   }
 }
 
-class _AddReminderDialog extends ConsumerStatefulWidget {
-  const _AddReminderDialog();
+/// Full-screen add/edit page. It owns its controllers and disposes them in
+/// [State.dispose], which only runs after the route has fully left the tree,
+/// so a text field can never outlive its controller.
+class _ReminderEditorPage extends StatefulWidget {
+  const _ReminderEditorPage({this.existing});
+
+  final Reminder? existing;
 
   @override
-  ConsumerState<_AddReminderDialog> createState() => _AddReminderDialogState();
+  State<_ReminderEditorPage> createState() => _ReminderEditorPageState();
 }
 
-class _AddReminderDialogState extends ConsumerState<_AddReminderDialog> {
-  final _titleController = TextEditingController();
-  final _descriptionController = TextEditingController();
+class _ReminderEditorPageState extends State<_ReminderEditorPage> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  late final TextEditingController _titleController =
+      TextEditingController(text: widget.existing?.title ?? '');
+  late final TextEditingController _descriptionController =
+      TextEditingController(text: widget.existing?.description ?? '');
 
-  DateTime _selectedDate = DateTime.now().add(const Duration(minutes: 10));
+  late DateTime _selected = widget.existing?.date ?? _defaultDate();
+  String? _dateError;
   bool _saving = false;
+
+  bool get _isEditing => widget.existing != null;
+
+  static DateTime _defaultDate() {
+    final base = DateTime.now().add(const Duration(minutes: 10));
+    return DateTime(base.year, base.month, base.day, base.hour, base.minute);
+  }
 
   @override
   void dispose() {
@@ -268,163 +369,182 @@ class _AddReminderDialogState extends ConsumerState<_AddReminderDialog> {
   }
 
   Future<void> _pickDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final current = DateUtils.dateOnly(_selected);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 3650)),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: Theme.of(context).colorScheme.copyWith(primary: _green),
-        ),
-        child: child!,
-      ),
+      initialDate: current.isBefore(today) ? today : current,
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 3650)),
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _selectedDate = DateTime(
-        picked.year, picked.month, picked.day,
-        _selectedDate.hour, _selectedDate.minute,
+      _selected = DateTime(
+        picked.year,
+        picked.month,
+        picked.day,
+        _selected.hour,
+        _selected.minute,
       );
+      _dateError = null;
     });
   }
 
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(_selectedDate),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: Theme.of(context).colorScheme.copyWith(primary: _green),
-        ),
-        child: child!,
-      ),
+      initialTime: TimeOfDay.fromDateTime(_selected),
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _selectedDate = DateTime(
-        _selectedDate.year, _selectedDate.month, _selectedDate.day,
-        picked.hour, picked.minute,
+      _selected = DateTime(
+        _selected.year,
+        _selected.month,
+        _selected.day,
+        picked.hour,
+        picked.minute,
       );
+      _dateError = null;
     });
   }
 
-  Future<void> _save() async {
-    final title = _titleController.text.trim();
-    if (title.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a reminder title.')),
-      );
-      return;
-    }
-    if (!_selectedDate.isAfter(DateTime.now())) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Choose a future date and time.')),
-      );
-      return;
-    }
+  void _save() {
+    if (_saving) return;
 
-    setState(() => _saving = true);
-    final reminder = Reminder(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      title: title,
-      description: _descriptionController.text.trim(),
-      date: _selectedDate,
+    final existing = widget.existing;
+    final formValid = _formKey.currentState?.validate() ?? false;
+    // An untouched past date on an existing reminder may stay as it is.
+    final dateUnchanged = existing != null && _selected == existing.date;
+    final dateValid = dateUnchanged || _selected.isAfter(DateTime.now());
+
+    setState(() {
+      _dateError = dateValid ? null : 'Choose a future date and time.';
+    });
+    if (!formValid || !dateValid) return;
+
+    _saving = true;
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(
+      Reminder(
+        id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        title: _titleController.text.trim(),
+        description: _descriptionController.text.trim(),
+        date: _selected,
+      ),
     );
-
-    // Unfocus before closing so EditableText finishes focus updates safely.
-    FocusScope.of(context).unfocus();
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    if (!mounted) return;
-    Navigator.of(context).pop(reminder);
   }
 
   @override
   Widget build(BuildContext context) {
     final dateLabel =
-        '${_selectedDate.day.toString().padLeft(2, '0')}/'
-        '${_selectedDate.month.toString().padLeft(2, '0')}/'
-        '${_selectedDate.year}';
-    final timeLabel = TimeOfDay.fromDateTime(_selectedDate).format(context);
+        '${_selected.day.toString().padLeft(2, '0')}/'
+        '${_selected.month.toString().padLeft(2, '0')}/'
+        '${_selected.year}';
+    final timeLabel = TimeOfDay.fromDateTime(_selected).format(context);
 
-    return AlertDialog(
-      title: const Text('New reminder'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _titleController,
-                autofocus: false,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Title',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _descriptionController,
-                autofocus: false,
-                textCapitalization: TextCapitalization.sentences,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 14),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.calendar_month, color: _green),
-                title: const Text('Date'),
-                subtitle: Text(dateLabel),
-                trailing: TextButton(
-                  onPressed: _saving ? null : _pickDate,
-                  child: const Text('Change'),
-                ),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.access_time, color: _green),
-                title: const Text('Time'),
-                subtitle: Text(timeLabel),
-                trailing: TextButton(
-                  onPressed: _saving ? null : _pickTime,
-                  child: const Text('Change'),
-                ),
-              ),
-            ],
+    return Scaffold(
+      backgroundColor: _page,
+      appBar: AppBar(
+        backgroundColor: _page,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: _darkGreen),
+        title: Text(
+          _isEditing ? 'Edit reminder' : 'New reminder',
+          style: const TextStyle(
+            color: _darkGreen,
+            fontWeight: FontWeight.bold,
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving
-              ? null
-              : () {
-                  FocusScope.of(context).unfocus();
-                  Navigator.of(context).pop();
-                },
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: _green),
-          onPressed: _saving ? null : _save,
-          child: _saving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _titleController,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Title',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) =>
+                        (value == null || value.trim().isEmpty)
+                            ? 'Enter a reminder title.'
+                            : null,
                   ),
-                )
-              : const Text('Save reminder'),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: _descriptionController,
+                    textCapitalization: TextCapitalization.sentences,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Description (optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2EAE0)),
+              ),
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.calendar_month, color: _green),
+                    title: const Text('Date'),
+                    subtitle: Text(dateLabel),
+                    trailing: TextButton(
+                      onPressed: _pickDate,
+                      child: const Text('Change'),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.access_time, color: _green),
+                    title: const Text('Time'),
+                    subtitle: Text(timeLabel),
+                    trailing: TextButton(
+                      onPressed: _pickTime,
+                      child: const Text('Change'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_dateError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 4),
+                child: Text(
+                  _dateError!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 24),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: _green,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+              ),
+              onPressed: _save,
+              child: Text(_isEditing ? 'Save changes' : 'Save reminder'),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

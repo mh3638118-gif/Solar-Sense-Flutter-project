@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/backend_provider.dart';
+import '../providers/battery_soc_provider.dart';
 import '../providers/sync_provider.dart';
 import 'appliance_screen.dart';
 import 'battery.dart';
@@ -21,6 +22,9 @@ class DashboardScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Restore and update estimated SOC throughout the authenticated app session.
+    ref.watch(batterySocProvider);
+
     // Keep inverter monitoring alongside the existing dashboard tools.
     final items =
         <({IconData icon, String title, String subtitle, Widget screen})>[
